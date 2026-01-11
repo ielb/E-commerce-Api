@@ -1,35 +1,54 @@
 import { Request, Response, NextFunction } from "express";
 import {pool as client} from "../config/database"
 
+// Helper function to get user role with session caching
+async function getUserRole(req: Request): Promise<string | null> {
+  const userid = req.session.userid;
+
+  // Return cached role if available
+  if (req.session.user_role) {
+    return req.session.user_role;
+  }
+
+  const query = "SELECT user_role FROM users WHERE userid = $1";
+  const result = await client.query(query, [userid]);
+
+  if (result.rowCount === 0) {
+    return null;
+  }
+
+  // Cache the role in session
+  req.session.user_role = result.rows[0].user_role;
+  return result.rows[0].user_role;
+}
+
 export async function Adminvalidate(
   req: Request,
   res: Response,
   next: NextFunction
 ) {
   const sess = req.session.newsession;
-  const userid = req.session.userid;
   if (!sess) {
     return next({
       status: 403,
       message: "You Stepped In The Wrong Path",
     });
-  } else {
-    const query = "SELECT user_role FROM users WHERE userid = $1";
-    const result = await client.query(query, [userid]);
-    if (result.rowCount === 0) {
-      return next({
-        status: 403,
-        message: "You Stepped In The Wrong Path",
-      });
-    }
-    if (result.rows[0].user_role === "ADMIN") {
-      return next();
-    }
+  }
+
+  const role = await getUserRole(req);
+  if (!role) {
     return next({
       status: 403,
       message: "You Stepped In The Wrong Path",
     });
   }
+  if (role === "ADMIN") {
+    return next();
+  }
+  return next({
+    status: 403,
+    message: "You Stepped In The Wrong Path",
+  });
 }
 export async function Managervalidate(
   req: Request,
@@ -37,32 +56,27 @@ export async function Managervalidate(
   next: NextFunction
 ) {
   const sess = req.session.newsession;
-  const userid = req.session.userid;
   if (!sess) {
     return next({
       status: 403,
       message: "You Stepped In The Wrong Path",
     });
-  } else {
-    const query = "SELECT user_role FROM users WHERE userid = $1";
-    const result = await client.query(query, [userid]);
-    if (result.rowCount === 0) {
-      next({
-        status: 403,
-        message: "You Stepped In The Wrong Path",
-      });
-    }
-    if (result.rows[0].user_role === "ADMIN") {
-      return next();
-    }
-    if (result.rows[0].user_role === "MANAGER") {
-      return next();
-    }
+  }
+
+  const role = await getUserRole(req);
+  if (!role) {
     return next({
       status: 403,
       message: "You Stepped In The Wrong Path",
     });
   }
+  if (role === "ADMIN" || role === "MANAGER") {
+    return next();
+  }
+  return next({
+    status: 403,
+    message: "You Stepped In The Wrong Path",
+  });
 }
 
 export async function Usersvalidate(
@@ -70,39 +84,28 @@ export async function Usersvalidate(
   res: Response,
   next: NextFunction
 ) {
-  const sess = req.session.newsession;
-  const userid = req.session.userid;
   if (!req.session.newsession) {
     return next({
       status: 401,
       message: "Please Login To Use This Feature",
     });
-  } else {
-    const query = "SELECT user_role FROM users WHERE userid = $1";
-    const result = await client.query(query, [userid]);
-    if (result.rowCount === 0) {
-      return next({
-        status: 401,
-        message: "Please Login To Use This Feature",
-      });
-    }
-    if (result.rows[0].user_role === "ADMIN") {
-      return next();
-    }
-    if (result.rows[0].user_role === "USER") {
-      return next();
-    }
-    if (result.rows[0].user_role === "MANAGER") {
-      return next();
-    }
-    if (result.rows[0].user_role === "SHIPPER") {
-      return next();
-    }
+  }
+
+  const role = await getUserRole(req);
+  if (!role) {
     return next({
       status: 401,
       message: "Please Login To Use This Feature",
     });
   }
+  // All valid roles can access user features
+  if (role === "ADMIN" || role === "USER" || role === "MANAGER" || role === "SHIPPER") {
+    return next();
+  }
+  return next({
+    status: 401,
+    message: "Please Login To Use This Feature",
+  });
 }
 
 export async function Shippervalidate(
@@ -111,38 +114,27 @@ export async function Shippervalidate(
   next: NextFunction
 ) {
   const sess = req.session.newsession;
-  const userid = req.session.userid;
   if (!sess) {
-    console.log("sess no")
-    return next({
-      status: 403,
-      message: "You Stepped In The Wrong Path",
-    });
-  } else {
-    const query = "SELECT user_role FROM users WHERE userid = $1";
-    const result = await client.query(query, [userid]);
-    if (result.rowCount === 0) {
-      console.log("sess no2")
-      return next({
-        status: 403,
-        message: "You Stepped In The Wrong Path",
-      });
-    }
-    if (result.rows[0].user_role === "ADMIN") {
-      return next();
-    }
-    if (result.rows[0].user_role === "MANAGER") {
-      return next();
-    }
-    if (result.rows[0].user_role === "SHIPPER") {
-      return next();
-    }
-    console.log("sess no3")
     return next({
       status: 403,
       message: "You Stepped In The Wrong Path",
     });
   }
+
+  const role = await getUserRole(req);
+  if (!role) {
+    return next({
+      status: 403,
+      message: "You Stepped In The Wrong Path",
+    });
+  }
+  if (role === "ADMIN" || role === "MANAGER" || role === "SHIPPER") {
+    return next();
+  }
+  return next({
+    status: 403,
+    message: "You Stepped In The Wrong Path",
+  });
 }
 
 export function isLoggedIn(req: Request) {

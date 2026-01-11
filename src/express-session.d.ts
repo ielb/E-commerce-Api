@@ -6,5 +6,6 @@ declare module "express-session" {
     viewcount: number;
     userid: string;
     createdAt: any;
+    user_role: string;
   }
 }

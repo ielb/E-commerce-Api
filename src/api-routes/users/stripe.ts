@@ -100,24 +100,30 @@ router.post("/purchase", async (req: Request, res: Response) => {
 });
 
 const decreaseQuantity = async (items: any) => {
+  if (!items || items.length === 0) {
+    return;
+  }
+
   try {
-    for (const item of items) {
-      const pid = item.pid;
-      const Quantity = item.quantity;
-      await client.query("BEGIN");
-      const query = "SELECT quantity FROM inventory WHERE id = $1";
-      const query2 = "UPDATE inventory SET quantity = $1 WHERE id = $2";
+    await client.query("BEGIN");
 
-      const getquantity = await client.query(query, [pid]);
-      const initialquantity = getquantity.rows?.[0].quantity;
+    // Build parameterized batch update using unnest for safe bulk operations
+    const pids: string[] = [];
+    const quantities: number[] = [];
+    items.forEach((item: any) => {
+      pids.push(item.pid);
+      quantities.push(item.quantity);
+    });
 
-      const finalquantity = initialquantity - Quantity;
-      //console.log("FINAL QUANTITY  :" + finalquantity);
+    const batchUpdateQuery = `
+      UPDATE inventory AS inv
+      SET quantity = inv.quantity - updates.qty
+      FROM (SELECT unnest($1::text[]) AS pid, unnest($2::int[]) AS qty) AS updates
+      WHERE inv.id = updates.pid
+    `;
 
-      const updateQuantity = await client.query(query2, [finalquantity, pid]);
-      //console.log(updateQuantity);
-      await client.query("COMMIT");
-    }
+    await client.query(batchUpdateQuery, [pids, quantities]);
+    await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
     console.log(err);
@@ -126,37 +132,43 @@ const decreaseQuantity = async (items: any) => {
 };
 
 const finditem = async (items: any, total: any, success: any, failed: any) => {
+  if (!items || items.length === 0) {
+    return { amount: 0, success: [], failed: [] };
+  }
+
+  const productIds = items.map((item: any) => item.pid);
+
+  // Batch fetch all prices and inventory in single queries
+  const pricesQuery = "SELECT pid, price FROM products WHERE pid = ANY($1)";
+  const inventoryQuery = "SELECT id, quantity FROM inventory WHERE id = ANY($1)";
+
+  const [pricesResult, inventoryResult] = await Promise.all([
+    client.query(pricesQuery, [productIds]),
+    client.query(inventoryQuery, [productIds])
+  ]);
+
+  // Build lookup maps for O(1) access
+  const priceMap = new Map<string, number>(pricesResult.rows.map((row: any) => [row.pid, parseFloat(row.price)]));
+  const inventoryMap = new Map<string, number>(inventoryResult.rows.map((row: any) => [row.id, row.quantity]));
+
   for (const item of items) {
     const id = item.pid;
     const quantity = item.quantity;
-    const query = "SELECT price FROM products WHERE pid = $1";
-    const query2 = "SELECT quantity FROM inventory WHERE id =$1";
+    const initialQuantity = inventoryMap.get(id) || 0;
 
-    const getQuantity = await client.query(query2, [id]);
-    const initialQuantity = getQuantity.rows?.[0].quantity;
-    //check if given Quantity > Quantity in inventory
     if (quantity > initialQuantity) {
-      const failedorder = await failedOrder(id);
-      failed.push(failedorder);
-      //console.log("failed  :" + failed);
+      failed.push([id]);
     } else {
-      //console.log("success :" + id);
-      const getproduct = await client.query(query, [id]);
-      const price: any = parseFloat(getproduct.rows?.[0].price).toFixed(2);
+      const price = priceMap.get(id) || 0;
       total = total + price * quantity;
       success.push({ pid: id, quantity: quantity });
     }
   }
+
   console.log("map total :" + total);
   const finale = total.toFixed(2).toString().replace(".", "");
   const totalPrice = parseInt(finale);
   console.log(totalPrice);
   return { amount: totalPrice, success: success, failed: [failed] };
-};
-
-const failedOrder = async (pid: any) => {
-  const failed: string[] = [];
-  failed.push(pid);
-  return failed;
 };
 export { router as stripe };

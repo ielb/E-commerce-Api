@@ -12,30 +12,26 @@ const SET_ASYNC = promisify(redis.set).bind(redis);
 router.get("/products", async (req: Request, res: Response) => {
   let limit = Number(req.query.limit);
   if (!limit) limit = 11;
-  const reply = await GET_ASYNC("products");
+  const cacheKey = `products:${limit}`;
+  const reply = await GET_ASYNC(cacheKey);
   if (reply) {
     console.log("using cached data");
-    res.status(200).json(JSON.parse(reply));
-    return;
+    return res.status(200).json(JSON.parse(reply));
   }
   try {
-    await client.query("BEGIN");
-
     const query = "SELECT * FROM products LIMIT $1";
     const getproducts = await client.query(query, [limit]);
-    await client.query("COMMIT");
-    const saveResult = await SET_ASYNC(
-      "products",
-      JSON.stringify(getproducts.rows),
+    await SET_ASYNC(
+      cacheKey,
+      JSON.stringify({ products: getproducts.rows }),
       "EX",
-      600000
+      600
     );
     return res.json({ products: getproducts.rows });
   } catch (err) {
     transactionLogger.error(
       `userid:${req.session.userid},ip:${req.ip},Err:${err}`
     );
-    await client.query("ROLLBACK");
     console.log(err);
     res.status(400).json({ err: err });
   }
@@ -43,33 +39,35 @@ router.get("/products", async (req: Request, res: Response) => {
 
 router.get("/products/:pid", async (req: Request, res: Response) => {
   const { pid } = req.params;
-  const reply = await GET_ASYNC(pid);
+  const cacheKey = `product:${pid}`;
+  const reply = await GET_ASYNC(cacheKey);
   if (reply) {
     console.log("using cached data");
     return res.status(200).json(JSON.parse(reply));
   }
-  //@Implement Cashing Here
+  try {
+    const query =
+      "SELECT p.pid,p.title,p.image,p.created_At,p.summary,p.price,pc.name AS category,inv.quantity AS stock FROM products AS p JOIN product_category pc ON p.pid = pc.id JOIN inventory inv ON p.pid = inv.id WHERE pid = $1;";
 
-  await client.query("BEGIN");
-  const query =
-    "SELECT p.pid,p.title,p.image,p.created_At,p.summary,p.price,pc.name AS category,inv.quantity AS stock FROM products AS p JOIN product_category pc ON p.pid = pc.id JOIN inventory inv ON p.pid = inv.id WHERE pid = $1;";
+    const getProduct = await client.query(query, [pid]);
+    if (getProduct.rowCount === 0) {
+      return res.status(400).json({ err: "Product Not Found" });
+    }
 
-  const getProduct = await client.query(query, [pid]);
-  if (getProduct.rowCount === 0) {
-    await client.query("ROLLBACK");
-    return res.status(400).json({ err: "Product Not Found" });
+    await SET_ASYNC(
+      cacheKey,
+      JSON.stringify({ product: getProduct.rows }),
+      "EX",
+      600
+    );
+    return res.status(200).json({ product: getProduct.rows });
+  } catch (err) {
+    transactionLogger.error(
+      `userid:${req.session.userid},ip:${req.ip},Err:${err}`
+    );
+    console.log(err);
+    return res.status(400).json({ err: err });
   }
-
-  await client.query("COMMIT");
-  res.status(200).json({ product: getProduct.rows });
-  const saveResult = await SET_ASYNC(
-    pid,
-    JSON.stringify(getProduct.rows),
-    "EX",
-    600000
-  );
-
-  //@Implement logging For Caching !!important
 });
 
 export { router as getproducts }
