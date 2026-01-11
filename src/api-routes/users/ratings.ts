@@ -19,8 +19,9 @@ router.post(
       return res.status(400).json({ err: "Please Provide the postID" });
     }
 
+    // Check product exists using SELECT 1 for efficiency
     const checkproduct = await client.query(
-      "SELECT price FROM products WHERE pid =$1",
+      "SELECT 1 FROM products WHERE pid = $1",
       [pid]
     );
     if (checkproduct.rowCount === 0) {
@@ -32,22 +33,18 @@ router.post(
     if (getrid.rowCount != 0) {
       return res.status(400).json({ err: "Already Rated This Product" });
     }
-    //CHECK IF USER HAS BOUGHT THE PRODUCT
-    const checkIfBuyed = await client.query(
-      "SELECT ot.item_id FROM orders AS ord JOIN order_items ot ON ord.order_id = ord.order_id WHERE customer_id=$1 GROUP BY ot.item_id;",
-      [userid]
-    );
-    const check_Product_Is_Buyed = checkIfBuyed.rows;
-    console.log(check_Product_Is_Buyed);
 
-    const itemid = check_Product_Is_Buyed;
-    function userExists(items: any) {
-      return items.some(function (item: any) {
-        return item.item_id === pid;
-      });
-    }
-    const checkIf_UserBuyed = userExists(itemid);
-    if (checkIf_UserBuyed != true) {
+    // Check if user has bought the product using EXISTS for efficiency
+    const checkIfBuyed = await client.query(
+      `SELECT EXISTS(
+        SELECT 1 FROM orders AS ord
+        JOIN order_items ot ON ord.order_id = ot.order_id
+        WHERE ord.customer_id = $1 AND ot.item_id = $2
+      ) AS has_purchased`,
+      [userid, pid]
+    );
+
+    if (!checkIfBuyed.rows[0].has_purchased) {
       return res.status(400).json({ err: "You Haven't bought the Product😐" });
     }
 
@@ -92,7 +89,7 @@ router.delete(
     }
 
     const checkproduct = await client.query(
-      "SELECT price FROM products WHERE pid =$1",
+      "SELECT 1 FROM products WHERE pid = $1",
       [pid]
     );
     if (checkproduct.rowCount === 0) {
@@ -131,7 +128,7 @@ router.put(
       return res.status(400).json({ err: "Please Provide the postID" });
     }
     const checkproduct = await client.query(
-      "SELECT price FROM products WHERE pid =$1",
+      "SELECT 1 FROM products WHERE pid = $1",
       [pid]
     );
     if (checkproduct.rowCount === 0) {
@@ -168,7 +165,7 @@ router.get("/ratings/:pid", async (req: Request, res: Response) => {
     return res.status(400).json({ err: "Please Provide the postID" });
   }
   const checkproduct = await client.query(
-    "SELECT price FROM products WHERE pid =$1",
+    "SELECT 1 FROM products WHERE pid = $1",
     [pid]
   );
   if (checkproduct.rowCount === 0) {
